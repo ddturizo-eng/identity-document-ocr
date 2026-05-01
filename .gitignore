@@ -1,0 +1,31 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+# Env
+.env
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+
+# OCR / outputs
+output/
+logs/
+*.log
+
+#documentos  
+images/
+*.jpg
+*.jpeg
+*.png
+*.pdf
+# PaddleOCR cache (opcional)
+.paddleocr/
