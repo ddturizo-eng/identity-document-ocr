@@ -15,18 +15,20 @@ from typing import Optional
 
 class DocumentType(Enum):
     """Tipos de documento soportados por el sistema."""
-    CEDULA_DIGITAL = "cedula_digital"        # CC nueva 2023+
-    CEDULA_AMARILLA = "cedula_amarilla"      # CC clásica fondo amarillo
+
+    CEDULA_DIGITAL = "cedula_digital"  # CC nueva 2023+
+    CEDULA_AMARILLA = "cedula_amarilla"  # CC clásica fondo amarillo
     TARJETA_IDENTIDAD = "tarjeta_identidad"  # TI clásica
     CARNET_ESTUDIANTIL = "carnet_estudiantil"
-    UNKNOWN = "unknown"                       # No se pudo clasificar
+    UNKNOWN = "unknown"  # No se pudo clasificar
 
 
 class ExtractionStatus(Enum):
     """Estado de la extracción de campos."""
-    COMPLETE = "complete"      # Todos los campos críticos extraídos
-    PARTIAL = "partial"        # Solo algunos campos extraídos
-    FAILED = "failed"          # No se pudo extraer nada útil
+
+    COMPLETE = "complete"  # Todos los campos críticos extraídos
+    PARTIAL = "partial"  # Solo algunos campos extraídos
+    FAILED = "failed"  # No se pudo extraer nada útil
 
 
 @dataclass
@@ -51,6 +53,7 @@ class DocumentResult:
         raw_ocr_text        : Texto crudo original (para debug).
         errors              : Lista de errores ocurridos durante extracción.
     """
+
     document_type: DocumentType
     status: ExtractionStatus
 
@@ -63,6 +66,15 @@ class DocumentResult:
     sexo: Optional[str] = None
     lugar_nacimiento: Optional[str] = None
 
+    # Campos individuales para modelo VOTANTES
+    primer_nombre: Optional[str] = None
+    segundo_nombre: Optional[str] = None
+    primer_apellido: Optional[str] = None
+    segundo_apellido: Optional[str] = None
+
+    # Confianza de la clasificación automática
+    classification_confidence: Optional[float] = None
+
     # Metadata de calidad
     field_confidence: dict[str, float] = field(default_factory=dict)
     raw_ocr_text: Optional[str] = None
@@ -70,9 +82,7 @@ class DocumentResult:
 
     # Campos críticos que DEBEN estar presentes para considerarse completo
     _CRITICAL_FIELDS: tuple = field(
-        default=("numero", "nombres", "apellidos"),
-        init=False,
-        repr=False
+        default=("numero", "nombres", "apellidos"), init=False, repr=False
     )
 
     def __post_init__(self):
@@ -98,14 +108,11 @@ class DocumentResult:
             return
 
         critical_present = all(
-            getattr(self, f) is not None
-            for f in self._CRITICAL_FIELDS
+            getattr(self, f) is not None for f in self._CRITICAL_FIELDS
         )
 
         self.status = (
-            ExtractionStatus.COMPLETE
-            if critical_present
-            else ExtractionStatus.PARTIAL
+            ExtractionStatus.COMPLETE if critical_present else ExtractionStatus.PARTIAL
         )
 
     @property
@@ -123,10 +130,33 @@ class DocumentResult:
     @property
     def missing_fields(self) -> list[str]:
         """Lista de campos críticos ausentes."""
-        return [
-            f for f in self._CRITICAL_FIELDS
-            if getattr(self, f) is None
-        ]
+        return [f for f in self._CRITICAL_FIELDS if getattr(self, f) is None]
+
+    def split_nombres_apellidos(self) -> "DocumentResult":
+        """
+        Separa los bloques nombres/apellidos en campos individuales VOTANTES.
+
+        Lógica:
+            "DANIEL DAVID"   → primer_nombre="DANIEL", segundo_nombre="DAVID"
+            "TURIZO CHACON"  → primer_apellido="TURIZO", segundo_apellido="CHACON"
+            "DANIEL"         → primer_nombre="DANIEL", segundo_nombre=None
+
+        Retorna self para encadenamiento:
+            result.split_nombres_apellidos().to_dict()
+
+        Nota: Modifica el objeto in-place Y retorna self.
+        """
+        if self.nombres:
+            partes = self.nombres.strip().split()
+            self.primer_nombre = partes[0] if len(partes) >= 1 else None
+            self.segundo_nombre = partes[1] if len(partes) >= 2 else None
+
+        if self.apellidos:
+            partes = self.apellidos.strip().split()
+            self.primer_apellido = partes[0] if len(partes) >= 1 else None
+            self.segundo_apellido = partes[1] if len(partes) >= 2 else None
+
+        return self
 
     def to_dict(self) -> dict:
         """
@@ -139,11 +169,16 @@ class DocumentResult:
             "numero": self.numero,
             "nombres": self.nombres,
             "apellidos": self.apellidos,
+            "primer_nombre": self.primer_nombre,
+            "segundo_nombre": self.segundo_nombre,
+            "primer_apellido": self.primer_apellido,
+            "segundo_apellido": self.segundo_apellido,
             "fecha_nacimiento": self.fecha_nacimiento,
             "fecha_expiracion": self.fecha_expiracion,
             "sexo": self.sexo,
             "lugar_nacimiento": self.lugar_nacimiento,
             "overall_confidence": round(self.overall_confidence, 3),
+            "classification_confidence": self.classification_confidence,
             "field_confidence": self.field_confidence,
             "errors": self.errors,
         }

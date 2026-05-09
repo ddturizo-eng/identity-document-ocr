@@ -15,10 +15,10 @@ from typing import Optional, Type
 from ocr.models.document_result import DocumentType
 from ocr.parsers.base_parser import BaseParser
 
-# Importar parsers concretos
 from ocr.parsers.cedula_digital_parser import CedulaDigitalParser
 from ocr.parsers.cedula_amarilla_parser import CedulaAmarillaParser
 from ocr.parsers.tarjeta_identidad_parser import TarjetaIdentidadParser
+from ocr.parsers.carnet_estudiantil_parser import CarnetEstudiantilParser  # ← NUEVO
 
 
 class ParserFactory:
@@ -30,11 +30,11 @@ class ParserFactory:
         result = parser.parse(ocr_result)
     """
 
-    # Registro de parsers disponibles
     _registry: dict[DocumentType, Type[BaseParser]] = {
-        DocumentType.CEDULA_DIGITAL: CedulaDigitalParser,
-        DocumentType.CEDULA_AMARILLA: CedulaAmarillaParser,
-        DocumentType.TARJETA_IDENTIDAD: TarjetaIdentidadParser,
+        DocumentType.CEDULA_DIGITAL:     CedulaDigitalParser,
+        DocumentType.CEDULA_AMARILLA:    CedulaAmarillaParser,
+        DocumentType.TARJETA_IDENTIDAD:  TarjetaIdentidadParser,
+        DocumentType.CARNET_ESTUDIANTIL: CarnetEstudiantilParser,   # ← NUEVO
     }
 
     @classmethod
@@ -47,16 +47,10 @@ class ParserFactory:
 
         Returns:
             Instancia de BaseParser, o None si no hay parser registrado.
-
-        Ejemplo:
-            parser = ParserFactory.get_parser(DocumentType.CEDULA_DIGITAL)
-            # parser es una instancia de CedulaDigitalParser
         """
         parser_class = cls._registry.get(doc_type)
-
         if parser_class is None:
             return None
-
         return parser_class()
 
     @classmethod
@@ -66,42 +60,23 @@ class ParserFactory:
         parser_class: Type[BaseParser],
     ) -> None:
         """
-        Registra un nuevo parser en la fábrica.
+        Registra un nuevo parser en tiempo de ejecución.
 
-        Útil para extender el sistema con nuevos tipos de documentos
-        sin modificar el código del pipeline.
+        Útil para extender el sistema con nuevos tipos sin modificar
+        este archivo (ej. desde un plugin o test).
 
         Args:
-            doc_type: Tipo de documento.
-            parser_class: Clase del parser (debe heredar de BaseParser).
-
-        Ejemplo:
-            ParserFactory.register_parser(
-                DocumentType.CARNET_ESTUDIANTIL,
-                CarnetEstudiantilParser
-            )
+            doc_type    : Tipo de documento.
+            parser_class: Clase que hereda de BaseParser.
         """
         cls._registry[doc_type] = parser_class
 
     @classmethod
     def get_available_types(cls) -> list[DocumentType]:
-        """
-        Retorna la lista de tipos de documento con parser disponible.
-
-        Returns:
-            Lista de DocumentType soportados.
-        """
+        """Retorna los tipos de documento con parser registrado."""
         return list(cls._registry.keys())
 
     @classmethod
     def has_parser(cls, doc_type: DocumentType) -> bool:
-        """
-        Verifica si existe un parser para el tipo de documento.
-
-        Args:
-            doc_type: Tipo de documento a verificar.
-
-        Returns:
-            True si hay un parser registrado para ese tipo.
-        """
+        """True si existe un parser registrado para el tipo dado."""
         return doc_type in cls._registry

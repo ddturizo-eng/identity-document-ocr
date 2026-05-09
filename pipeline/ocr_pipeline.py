@@ -21,10 +21,15 @@ from ocr.preprocessing.base_preprocessor import BasePreprocessor
 from ocr.engines.base_engine import BaseEngine
 from ocr.parsers.base_parser import BaseParser
 from ocr.parsers.parser_factory import ParserFactory
+from ocr.classification.document_classifier import (
+    DocumentClassifier,
+    ClassificationResult,
+)
 
 logger = logging.getLogger(__name__)
 
 
+# NO TOQUEN ESTE ARCHIVO SIN CONSULTAR ANTES CON EL EQUIPO DE DESARROLLO PRINCIPAL.
 class OcrPipeline:
     """
     Pipeline que coordina todo el flujo OCR.
@@ -49,6 +54,7 @@ class OcrPipeline:
         preprocessor: Optional[BasePreprocessor] = None,
         engine: Optional[BaseEngine] = None,
         parser_factory: Optional[type] = None,
+        classifier: Optional[DocumentClassifier] = None,
     ):
         """
         Args:
@@ -56,11 +62,13 @@ class OcrPipeline:
             preprocessor: Preprocesador de imágenes.
             engine: Motor OCR a usar.
             parser_factory: Clase factory para obtener parsers (default: ParserFactory).
+            classifier: Clasificador de documentos (default: DocumentClassifier).
         """
         self._capture = capture
         self._preprocessor = preprocessor
         self._engine = engine
         self._parser_factory = parser_factory or ParserFactory
+        self._classifier = classifier or DocumentClassifier()
 
         self._validate_dependencies()
 
@@ -90,6 +98,7 @@ class OcrPipeline:
         )
 
         # Determinar tipo de documento
+        classification = self._classify_document(doc_input)
         doc_type = self._resolve_document_type(doc_input)
 
         # Procesar cara frontal
@@ -108,6 +117,13 @@ class OcrPipeline:
 
         # Combinar resultados si hay cara trasera
         final_result = self._combine_results(front_result, back_result)
+
+        # Asignar confianza de clasificación
+        if classification and classification.confidence > 0:
+            final_result.classification_confidence = classification.confidence
+
+        # Generar campos individuales (primer_nombre, segundo_nombre, etc.)
+        final_result.split_nombres_apellidos()
 
         logger.info(
             "Procesamiento completado: estado=%s, confianza=%.2f",
@@ -188,17 +204,30 @@ class OcrPipeline:
         """
         logger.debug("Procesando cara %s: %s", side_name, captured_image)
 
-        # Preprocesar imagen
-        if not self._preprocessor:
-            raise ValueError("Pipeline requiere preprocessor configurado.")
+        # Decodificar imagen a BGR (PaddleOCR rinde mejor en BGR que en grayscale)
+        if not captured_image.data:
+            raise ValueError("Imagen sin datos.")
 
-        processed = self._preprocessor.process(captured_image.data)
+        import numpy as np
+        import cv2
 
-        # Extraer texto con OCR
+        arr = np.frombuffer(captured_image.data, dtype=np.uint8)
+        image_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+
+        if image_bgr is None:
+            raise ValueError("No se pudo decodificar la imagen.")
+
+        # Redimensionar si es necesario (heredar lógica del preprocessor)
+        if self._preprocessor:
+            processed = self._preprocessor.process_from_array(image_bgr)
+        else:
+            processed = image_bgr
+
+        # Extraer texto con OCR — pasar como BGR, PaddleOCR pierde espacios en grayscale
         if not self._engine:
             raise ValueError("Pipeline requiere engine configurado.")
 
-        ocr_result = self._engine.extract(processed)
+        ocr_result = self._engine.extract(image_bgr)
 
         if not ocr_result.is_usable:
             logger.warning(
@@ -228,25 +257,12 @@ class OcrPipeline:
         """
         Determina el tipo de documento a procesar.
 
-        Si es AUTO, intenta clasificar (placeholder para futuro classifier).
-        Si no, convierte DocumentHint a DocumentType.
-
-        Args:
-            doc_input: Entrada del documento.
-
-        Returns:
-            DocumentType resuelto.
+        Flujo:
+            1. Clasifica automáticamente la imagen
+            2. Si hint es AUTO → usar clasificación automática
+            3. Si hint es manual → validar contra clasificador
+            4. Si discrepancia con alta confianza (>=0.80) → clasificador gana
         """
-        if doc_input.document_hint == DocumentHint.AUTO:
-            # TODO: Implementar DocumentClassifier en el futuro
-            # Por ahora, asumir CEDULA_DIGITAL como default
-            logger.info(
-                "DocumentHint es AUTO, usando CEDULA_DIGITAL por defecto. "
-                "Implementar DocumentClassifier para auto-detección."
-            )
-            return DocumentType.CEDULA_DIGITAL
-
-        # Mapear DocumentHint → DocumentType
         hint_to_type = {
             DocumentHint.CEDULA_DIGITAL: DocumentType.CEDULA_DIGITAL,
             DocumentHint.CEDULA_AMARILLA: DocumentType.CEDULA_AMARILLA,
@@ -254,10 +270,61 @@ class OcrPipeline:
             DocumentHint.CARNET_ESTUDIANTIL: DocumentType.CARNET_ESTUDIANTIL,
         }
 
-        return hint_to_type.get(
-            doc_input.document_hint,
-            DocumentType.CEDULA_DIGITAL,  # Default si no se encuentra mapeo
+        classification = self._classify_document(doc_input)
+
+        if doc_input.document_hint == DocumentHint.AUTO:
+            if classification and classification.document_type != DocumentType.UNKNOWN:
+                logger.info(
+                    "Clasificación automática: %s (confianza=%.2f)",
+                    classification.document_type.value,
+                    classification.confidence,
+                )
+                return classification.document_type
+            logger.warning(
+                "Clasificación automática no pudo determinar el tipo. "
+                "Usando CEDULA_DIGITAL por defecto."
+            )
+            return DocumentType.CEDULA_DIGITAL
+
+        manual_type = hint_to_type.get(
+            doc_input.document_hint, DocumentType.CEDULA_DIGITAL
         )
+
+        if (
+            classification
+            and classification.document_type != DocumentType.UNKNOWN
+            and classification.document_type != manual_type
+            and classification.confidence >= 0.80
+        ):
+            logger.warning(
+                "DISCREPANCIA operador=%s clasificador=%s (%.2f) → usando clasificador",
+                manual_type.value,
+                classification.document_type.value,
+                classification.confidence,
+            )
+            return classification.document_type
+
+        return manual_type
+
+    def _classify_document(
+        self, doc_input: DocumentInput
+    ) -> Optional[ClassificationResult]:
+        """Ejecuta el clasificador sobre la imagen frontal."""
+        if not doc_input.front or not doc_input.front.data:
+            return None
+        try:
+            import numpy as np
+            import cv2
+
+            arr = np.frombuffer(doc_input.front.data, dtype=np.uint8)
+            image_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if image_bgr is None:
+                logger.warning("No se pudo decodificar imagen para clasificación.")
+                return None
+            return self._classifier.classify_from_array(image_bgr)
+        except Exception as e:
+            logger.error("Error en clasificación: %s", e, exc_info=True)
+            return None
 
     def _combine_results(
         self,

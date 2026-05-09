@@ -56,9 +56,9 @@ class TesseractEngine(BaseEngine):
     """
 
     # PSM codes para Tesseract
-    PSM_AUTO            = 3
-    PSM_UNIFORM_BLOCK   = 6
-    PSM_SPARSE_TEXT     = 11
+    PSM_AUTO = 3
+    PSM_UNIFORM_BLOCK = 6
+    PSM_SPARSE_TEXT = 11
 
     def __init__(
         self,
@@ -73,10 +73,10 @@ class TesseractEngine(BaseEngine):
             tesseract_cmd : Ruta al ejecutable. Si es None, se detecta
                             automáticamente según el SO.
         """
-        self._lang          = lang
-        self._psm           = psm
+        self._lang = lang
+        self._psm = psm
         self._tesseract_cmd = tesseract_cmd
-        self._configured    = False
+        self._configured = False
 
     # -------------------------------------------------------------------------
     # Interfaz pública (contrato de BaseEngine)
@@ -90,6 +90,7 @@ class TesseractEngine(BaseEngine):
         """Verifica que pytesseract y el ejecutable estén disponibles."""
         try:
             import pytesseract
+
             self._configure_tesseract_cmd()
             pytesseract.get_tesseract_version()
             return True
@@ -108,19 +109,24 @@ class TesseractEngine(BaseEngine):
         """
         if not self.is_available():
             return self._build_failed_result(
-                "Tesseract no está disponible. "
-                "Instale Tesseract-OCR y pytesseract."
+                "Tesseract no está disponible. Instale Tesseract-OCR y pytesseract."
             )
 
         try:
             import pytesseract
+
             self._configure_tesseract_cmd()
 
             config = self._build_config()
 
             # Tesseract trabaja mejor en escala de grises
             import cv2
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+
+            # Verificar si la imagen ya es grayscale (1 canal)
+            if len(image.shape) == 2 or (len(image.shape) == 3 and image.shape[2] == 1):
+                gray = image if len(image.shape) == 2 else image[:, :, 0]
+            else:
+                gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
 
             # Extracción de texto plano
             raw_text = pytesseract.image_to_string(
@@ -177,7 +183,8 @@ class TesseractEngine(BaseEngine):
         # (puede estar en PATH del sistema)
         logger.warning(
             "Tesseract no encontrado en rutas conocidas para %s. "
-            "Usando PATH del sistema.", os_name
+            "Usando PATH del sistema.",
+            os_name,
         )
         self._configured = True
 
@@ -217,24 +224,19 @@ class TesseractEngine(BaseEngine):
         ]
         avg_confidence = (
             sum(confidences) / len(confidences) / 100.0  # Tesseract da 0-100
-            if confidences else 0.0
+            if confidences
+            else 0.0
         )
 
         # Extraer líneas no vacías
-        lines = [
-            line.strip()
-            for line in clean_text.split("\n")
-            if line.strip()
-        ]
+        lines = [line.strip() for line in clean_text.split("\n") if line.strip()]
 
-        status = (
-            OcrStatus.SUCCESS if avg_confidence >= 0.75
-            else OcrStatus.PARTIAL
-        )
+        status = OcrStatus.SUCCESS if avg_confidence >= 0.75 else OcrStatus.PARTIAL
 
         logger.info(
             "Tesseract extrajo %d líneas con confianza promedio %.2f",
-            len(lines), avg_confidence
+            len(lines),
+            avg_confidence,
         )
 
         return OcrResult(

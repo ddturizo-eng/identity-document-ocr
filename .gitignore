@@ -20,6 +20,10 @@ Thumbs.db
 output/
 logs/
 *.log
+index.html
+
+# Java / Maven
+target/
 
 #documentos  
 images/

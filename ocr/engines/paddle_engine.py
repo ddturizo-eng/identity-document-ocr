@@ -49,10 +49,10 @@ class PaddleEngine(BaseEngine):
                      Desactivado por defecto — mejora rendimiento
                      en capturas controladas donde la orientación es fija.
         """
-        self._lang    = lang
+        self._lang = lang
         self._use_gpu = use_gpu
-        self._cls     = cls
-        self._ocr     = None   # Lazy init — se crea al primer uso
+        self._cls = cls
+        self._ocr = None  # Lazy init — se crea al primer uso
 
     # -------------------------------------------------------------------------
     # Interfaz pública (contrato de BaseEngine)
@@ -66,6 +66,7 @@ class PaddleEngine(BaseEngine):
         """Verifica que PaddleOCR esté instalado."""
         try:
             import paddleocr  # noqa: F401
+
             return True
         except ImportError:
             return False
@@ -88,6 +89,7 @@ class PaddleEngine(BaseEngine):
 
         try:
             ocr = self._get_ocr_instance()
+            # PaddleOCR 2.x API: usar cls para clasificación de orientación
             raw_results = ocr.ocr(image, cls=self._cls)
             return self._parse_paddle_result(raw_results)
 
@@ -106,13 +108,15 @@ class PaddleEngine(BaseEngine):
         """
         if self._ocr is None:
             logger.info(
-                "Inicializando PaddleOCR (lang=%s, gpu=%s)...",
-                self._lang, self._use_gpu
+                "Inicializando PaddleOCR (lang=%s, use_gpu=%s)...",
+                self._lang,
+                self._use_gpu,
             )
             from paddleocr import PaddleOCR
+
+            # PaddleOCR 2.x usa use_gpu y show_log
             self._ocr = PaddleOCR(
                 lang=self._lang,
-                use_angle_cls=self._cls,
                 use_gpu=self._use_gpu,
                 show_log=False,
             )
@@ -160,7 +164,7 @@ class PaddleEngine(BaseEngine):
                 if not text_info or len(text_info) < 2:
                     continue
 
-                text  = str(text_info[0]).strip()
+                text = str(text_info[0]).strip()
                 score = float(text_info[1])
 
                 if text:
@@ -177,16 +181,14 @@ class PaddleEngine(BaseEngine):
                 error_msg="PaddleOCR detectó regiones pero no extrajo texto.",
             )
 
-        raw_text       = "\n".join(lines)
+        raw_text = "\n".join(lines)
         avg_confidence = sum(scores) / len(scores) if scores else 0.0
-        status = (
-            OcrStatus.SUCCESS if avg_confidence >= 0.75
-            else OcrStatus.PARTIAL
-        )
+        status = OcrStatus.SUCCESS if avg_confidence >= 0.75 else OcrStatus.PARTIAL
 
         logger.info(
             "PaddleOCR extrajo %d líneas con confianza promedio %.2f",
-            len(lines), avg_confidence
+            len(lines),
+            avg_confidence,
         )
 
         return OcrResult(
